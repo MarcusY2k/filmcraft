@@ -96,6 +96,9 @@ impl EffectDef {
         if self.id == "convolution_reverb" {
             params.insert(REFERENCE_STEREO.to_string(), Param::new(ParamValue::Bool(true)));
         }
+        if self.id == "fft_filter" {
+            params.insert(FFT_LINEAR_HZ.to_string(), Param::new(ParamValue::Bool(true)));
+        }
         EffectInstance {
             effect: self.id.to_string(),
             enabled: true,
@@ -124,6 +127,9 @@ pub const REFERENCE_SIGN: &str = "reference_sign";
 /// it keeps the mono sum, so opening a saved project never changes its sound. Like
 /// [`REFERENCE_SIGN`] it is not a declared parameter and no command can set, keyframe or reset it.
 pub const REFERENCE_STEREO: &str = "reference_stereo";
+
+/// Hidden flag that makes the FFT Filter's Linear setting interpolate gains in hertz (#6500).
+pub const FFT_LINEAR_HZ: &str = "fft_linear_hz";
 
 /// The parameters whose sign [`REFERENCE_SIGN`] turns round, for the effects that carry it:
 /// VR Projection's Pan (#6340) and 3D Rotate's X and Y Rotation (#6331). Empty for every other
@@ -240,6 +246,11 @@ impl EffectInstance {
     pub fn param_mut(&mut self, id: &str) -> Option<&mut Param> {
         self.params.get_mut(id)
     }
+    /// Whether the Linear FFT Filter curve uses hertz rather than log frequency.
+    pub fn uses_linear_fft_hz(&self) -> bool {
+        self.param(FFT_LINEAR_HZ).and_then(|p| p.value.as_bool()) == Some(true)
+    }
+
     /// Like [`Self::param_mut`], but `None` for a hidden flag such as [`REFERENCE_STEREO`]: an
     /// effect that has a definition only hands out the parameters it declares.
     pub fn declared_param_mut(&mut self, id: &str) -> Option<&mut Param> {
@@ -252,6 +263,7 @@ impl EffectInstance {
     /// sampled every frame and used only the shot chosen by the pattern.
     pub fn missing_value<'a>(&self, pd: &'a ParamDef) -> &'a ParamValue {
         match (self.effect.as_str(), pd.id) {
+            ("fft_filter", "interp") if !self.uses_linear_fft_hz() => &ParamValue::Choice(1),
             ("flicker", "hold_frames") => &ParamValue::Float(1.0),
             ("flicker", "blend") => &ParamValue::Float(100.0),
             // Before Direction was available this transition always turned about the centre.
@@ -270,6 +282,11 @@ impl EffectInstance {
             ("notch", "n5_freq") => &ParamValue::Float(300.0),
             ("notch", "n6_freq") => &ParamValue::Float(360.0),
             ("notch", "n1_gain" | "n2_gain" | "n3_gain" | "n4_gain" | "n5_gain" | "n6_gain") => &ParamValue::Float(-30.0),
+            // Lighting Effects lights started at Major Radius 20, Angle 0° and Intensity 20, and the
+            // surface at Material 0, before #6370; an instance without the field keeps that
+            ("lighting_effects", "material") => &ParamValue::Float(0.0),
+            ("lighting_effects", id) if LIGHT_IDS.iter().any(|l| l[3] == id || l[6] == id) => &ParamValue::Float(20.0),
+            ("lighting_effects", id) if LIGHT_IDS.iter().any(|l| l[5] == id) => &ParamValue::Float(0.0),
             // Highpass and Lowpass started at 80 Hz and 8 kHz before #6406; a saved instance or preset without the cutoff keeps that
             ("highpass", "cutoff") => &ParamValue::Float(80.0),
             ("lowpass", "cutoff") => &ParamValue::Float(8000.0),
@@ -1094,6 +1111,22 @@ pub fn intrinsic_audio() -> Vec<EffectInstance> {
 mod tests {
     use super::*;
 
+    /// #6370: new Lighting Effects lights start at the reference's size, angle and intensity, but an
+    /// instance that lacks those fields (a hand-written project or preset) keeps the earlier values.
+    #[test]
+    fn lighting_effects_without_the_fields_keep_the_earlier_lights() {
+        let t = filmcraft_time::Tick::ZERO;
+        let fresh = find_effect("lighting_effects").unwrap().instance();
+        let mut sparse = fresh.clone();
+        for id in ["l1_major", "l2_intensity", "l3_angle", "material"] {
+            sparse.params.remove(id);
+        }
+        for (id, old) in [("l1_major", 20.0), ("l2_intensity", 20.0), ("l3_angle", 0.0), ("material", 0.0)] {
+            assert_ne!(fresh.f64_at(id, t), old, "{id}: a new instance starts elsewhere");
+            assert_eq!(sparse.f64_at(id, t), old, "{id}: a missing field keeps the earlier value");
+        }
+    }
+
     /// #6406: new Highpass and Lowpass instances start at the reference cutoff, while an instance
     /// or preset saved without its cutoff keeps the cutoff it had before.
     #[test]
@@ -1118,7 +1151,7 @@ mod tests {
             // every declared parameter, and nothing else but the hidden reference flags
             assert!(e.params.iter().all(|p| inst.params.contains_key(p.id)), "{}", e.id);
             let extra: Vec<&String> = inst.params.keys().filter(|k| e.param(k).is_none()).collect();
-            assert!(extra.iter().all(|k| [REFERENCE_SIGN, REFERENCE_STEREO].contains(&k.as_str())), "{}: {extra:?}", e.id);
+            assert!(extra.iter().all(|k| [REFERENCE_SIGN, REFERENCE_STEREO, FFT_LINEAR_HZ].contains(&k.as_str())), "{}: {extra:?}", e.id);
         }
         assert!(effect_defs().len() > 90);
         assert_eq!(find_effect_by_name("Gaussian Blur").unwrap().id, "gaussian_blur");
