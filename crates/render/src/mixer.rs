@@ -497,6 +497,9 @@ impl<'a> Plan<'a> {
                     if i.effect.effect == "convolution_reverb" {
                         i.effect.uses_convolution_room_decay().hash(&mut h);
                     }
+                    if i.effect.effect == "fft_filter" {
+                        i.effect.uses_linear_fft_hz().hash(&mut h);
+                    }
                 }
             }
         }

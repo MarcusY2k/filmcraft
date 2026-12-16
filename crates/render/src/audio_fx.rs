@@ -210,6 +210,14 @@ pub(crate) fn mapping(id: &str) -> Option<Mapping> {
                 set_if_changed(d, filmcraft_project::effect::CONVOLUTION_ROOM_DECAY, if e.uses_convolution_room_decay() { 1.0 } else { 0.0 });
             },
         },
+        "fft_filter" => Mapping {
+            dsp: "fft_filter",
+            preroll: |_, _| direct_preroll("fft_filter"),
+            apply: |d, e, t| {
+                direct(d, e, t);
+                set_if_changed(d, filmcraft_project::effect::FFT_LINEAR_HZ, if e.uses_linear_fft_hz() { 1.0 } else { 0.0 });
+            },
+        },
         "surround_reverb" => {
             Mapping { dsp: "surround_reverb", preroll: |e, t| (e.f64_at("decay", t) + e.f64_at("predelay", t) / 1000.0).clamp(0.12, 8.0), apply: direct }
         }
@@ -228,7 +236,6 @@ pub const DIRECT: &[(&str, &str, f64)] = &[
     ("dynamics_rack", "dynamics_rack", 1.0),
     ("multiband_compressor", "multiband_compressor", 1.0),
     ("tube_compressor", "tube_compressor", 1.5),
-    ("fft_filter", "fft_filter", 0.1),
     ("graphic_eq", "graphic_eq_10", 0.1),
     ("graphic_eq_20", "graphic_eq_20", 0.1),
     ("graphic_eq_30", "graphic_eq_30", 0.1),
@@ -365,6 +372,9 @@ fn structure_hash(item: &TrackItem) -> u64 {
         m.dsp.hash(&mut h);
         if e.effect == "convolution_reverb" {
             e.uses_convolution_room_decay().hash(&mut h);
+        }
+        if e.effect == "fft_filter" {
+            e.uses_linear_fft_hz().hash(&mut h);
         }
     }
     h.finish()
@@ -538,6 +548,29 @@ mod tests {
         assert!(difference_of_early_shapes(&full, &small) < 1e-5, "early reflections kept their timings");
         assert!(energy(&small[14_400..]) < 0.6 * energy(&full[14_400..]), "a smaller room loses late energy");
         assert!(difference_of_early_shapes(&full, &saved) > 0.05, "an older instance still resamples the impulse");
+    }
+
+    /// #6500: the midpoint in Hz has the mean dB gain on a new linear curve.
+    /// An old linear curve still measures its intervals on a logarithmic axis.
+    #[test]
+    fn fft_filter_new_linear_curve_interpolates_in_hertz() {
+        use filmcraft_project::{ParamValue, effect::FFT_LINEAR_HZ};
+
+        let mut effect = filmcraft_project::find_effect("fft_filter").unwrap().instance();
+        effect.param_mut("p4_gain").unwrap().value = ParamValue::Float(6.0);
+        effect.param_mut("p5_freq").unwrap().value = ParamValue::Float(2400.0);
+        effect.param_mut("p5_gain").unwrap().value = ParamValue::Float(-12.0);
+        let gain = |e: &EffectInstance, frequency| configured(e, Tick::ZERO, 48_000).unwrap().response_db(frequency).unwrap();
+        let midpoint = gain(&effect, 1500.0);
+        let mean = (gain(&effect, 600.0) + gain(&effect, 2400.0)) * 0.5;
+        assert!((midpoint - mean).abs() < 0.01, "midpoint {midpoint}, end gains average {mean}");
+
+        let mut saved = effect.clone();
+        saved.params.remove(FFT_LINEAR_HZ);
+        assert!(gain(&saved, 1500.0) < midpoint - 2.0);
+        effect.param_mut("interp").unwrap().value = ParamValue::Choice(1);
+        saved.params.remove("interp");
+        assert_eq!(gain(&saved, 1500.0), gain(&effect, 1500.0), "saved instances missing Interpolation keep the earlier Smooth default");
     }
 
     #[test]

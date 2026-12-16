@@ -1004,6 +1004,7 @@ fn export_shared(
     crate::warn_marker_metadata_loss(project, seq, report);
     warn_mono_convolution_reverb(project, seq, report);
     warn_saved_convolution_room_size(project, seq, report);
+    warn_saved_fft_curves(project, seq, report);
     let mut project = to_project(project, seq).map_err(|e| crate::Error::Other(e.to_string()))?;
     write_reference_signs(&mut project);
     let catalog = FilmCatalog;
@@ -1063,6 +1064,9 @@ fn read_reference_signs(project: &mut film::Project) {
                     e.params.insert(film::effect::REFERENCE_STEREO.to_string(), film::Param::new(film::ParamValue::Bool(true)));
                     e.params.insert(film::effect::CONVOLUTION_ROOM_DECAY.to_string(), film::Param::new(film::ParamValue::Bool(true)));
                 }
+                if e.effect == "fft_filter" {
+                    e.params.insert(film::effect::FFT_LINEAR_HZ.to_string(), film::Param::new(film::ParamValue::Bool(true)));
+                }
             }
         }
     }
@@ -1094,6 +1098,20 @@ fn warn_saved_convolution_room_size(project: &film::Project, seq: film::ItemId, 
     });
     if legacy {
         report.warn("A saved Convolution Reverb changes the timing of its reflections with Room Size. This format will use the setting for decay. Use a FilmCraft project or OTIO to keep the original timing.");
+    }
+}
+
+fn warn_saved_fft_curves(project: &film::Project, seq: film::ItemId, report: &mut crate::Report) {
+    let legacy = written_sequences(project, seq).into_iter().filter_map(|id| project.sequence(id)).any(|q| {
+        q.all_tracks().flat_map(|t| &t.items).flat_map(|it| &it.effects).any(|e| {
+            e.effect == "fft_filter"
+                && !e.uses_linear_fft_hz()
+                && e.param("interp")
+                    .is_none_or(|p| p.value == film::ParamValue::Choice(0) || p.keyframes.iter().any(|key| key.value == film::ParamValue::Choice(0)))
+        })
+    });
+    if legacy {
+        report.warn("A saved FFT Filter curve may change when this file is opened. Use a FilmCraft project or OTIO to keep its original sound.");
     }
 }
 
