@@ -5,5 +5,21 @@ allow-indexing-slicing-in-tests = true
 
 disallowed-types = [
     { path = "egui::ComboBox", reason = "use craft_ui::ComboBox: egui's combo box menu can't grow back while open (egui#5225)" },
+    # FilmCraft's own entries.
+    { path = "egui::RichText", reason = "use craft_ui::display::Text (role, shade, tone) or Text::styled spans" },
+    { path = "egui::Label", reason = "use craft_ui::display::Text, or craft_ui::text::SelectableText for text to copy" },
+    { path = "egui::Grid", reason = "use craft_ui::layout::BodyLayout::grid, or craft_ui::table::Table for rows to select" },
+    { path = "egui::Window", reason = "use a craft_ui::dialog::DialogHost dialog" },
+]
+# FilmCraft's own entries: text goes through the shared text components, so it takes the theme's type roles and inks
+# and is named in the accessibility tree.
+disallowed-methods = [
+    { path = "egui::Ui::label", reason = "use craft_ui::display::Text, or craft_ui::text::SelectableText for text to copy" },
+    { path = "egui::Ui::heading", reason = "use craft_ui::display::Text with a TypeRole" },
+    { path = "egui::Ui::monospace", reason = "use craft_ui::text::SelectableText::mono or Text with TypeRole::Mono" },
+    { path = "egui::Ui::code", reason = "use craft_ui::text::SelectableText::mono or Text with TypeRole::Mono" },
+    { path = "egui::Ui::small", reason = "use craft_ui::display::Text with a TypeRole" },
+    { path = "egui::Ui::strong", reason = "use craft_ui::display::Text with a TypeRole" },
+    { path = "egui::Ui::weak", reason = "use craft_ui::display::Text with a Shade" },
 ]
 cognitive-complexity-threshold = 30
